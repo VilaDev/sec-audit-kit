@@ -4,8 +4,9 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-# Versão fixa da imagem para evitar riscos de supply chain (nunca usar :latest)
+# Versões fixas das imagens (nunca usar :latest)
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.21.2"
+OSV_SCANNER_IMAGE = "ghcr.io/google/osv-scanner:v1.9.1"
 
 
 def load_profile(profile_name: str) -> dict:
@@ -20,7 +21,7 @@ def load_profile(profile_name: str) -> dict:
 
 
 def run_gitleaks(target_path: Path, audit_dir: Path) -> None:
-    print("\n[1/1] Executando Gitleaks (varredura de segredos via Docker isolado)...")
+    print("\n[Scanner] Executando Gitleaks (segredos no código e histórico Git)...")
     report_file = audit_dir / "gitleaks.json"
 
     cmd = [
@@ -38,9 +39,9 @@ def run_gitleaks(target_path: Path, audit_dir: Path) -> None:
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
-    # No Gitleaks: código 0 = limpo | código 1 = segredos encontrados | outros = erro
+    # Gitleaks: 0 = limpo | 1 = segredos encontrados | outros = erro
     if result.returncode == 0:
-        print("  [OK] Nenhum segredo encontrado no código ou histórico Git.")
+        print("  [OK] Nenhum segredo encontrado.")
     elif result.returncode == 1:
         with open(report_file, "r", encoding="utf-8") as f:
             findings = json.load(f)
@@ -48,6 +49,37 @@ def run_gitleaks(target_path: Path, audit_dir: Path) -> None:
         print(f"  Detalhes mascarados salvos em: {report_file}")
     else:
         print("  [ERRO] Falha ao executar o Gitleaks:")
+        print(result.stderr.strip())
+
+
+def run_osv_scanner(target_path: Path, audit_dir: Path) -> None:
+    print("\n[Scanner] Executando OSV-Scanner (vulnerabilidades em dependências)...")
+    report_file = audit_dir / "osv-scanner.json"
+
+    cmd = [
+        "docker", "run", "--rm",
+        "-v", f"{target_path}:/target:ro",
+        "-v", f"{audit_dir}:/out",
+        OSV_SCANNER_IMAGE,
+        "scan",
+        "--recursive",
+        "--format=json",
+        "--output=/out/osv-scanner.json",
+        "/target",
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+
+    # OSV-Scanner: 0 = limpo | 1 = vulnerabilidades encontradas | 128 = sem lockfiles
+    if result.returncode == 0:
+        print("  [OK] Nenhuma vulnerabilidade conhecida nas dependências.")
+    elif result.returncode == 1:
+        print("  [ALERTA] Vulnerabilidades encontradas nas dependências!")
+        print(f"  Detalhes salvos em: {report_file}")
+    elif result.returncode == 128:
+        print("  [INFO] Nenhum arquivo de dependências (lockfile) encontrado neste projeto.")
+    else:
+        print("  [ERRO] Falha ao executar o OSV-Scanner:")
         print(result.stderr.strip())
 
 
@@ -92,6 +124,9 @@ def main():
     # Execução dos scanners definidos no perfil
     if "gitleaks" in profile["scanners"]:
         run_gitleaks(target_path, audit_dir)
+
+    if "osv-scanner" in profile["scanners"]:
+        run_osv_scanner(target_path, audit_dir)
 
 
 if __name__ == "__main__":
