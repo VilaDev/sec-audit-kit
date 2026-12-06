@@ -1,0 +1,15 @@
+{
+    "name": "L3-critico",
+    "description": "Auditoria rigorosa offline-first para sistemas sensíveis e intranet.",
+    "scanners": [
+        "gitleaks",
+        "osv-scanner",
+        "semgrep"
+    ],
+    "use_ai": true,
+    "ai_modules": [
+        "00-core-epistemologia.md",
+        "mod-auth-rbac.md",
+        "mod-business-logic.md"
+    ]
+}

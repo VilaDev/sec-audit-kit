@@ -1,0 +1,10 @@
+{
+    "name": "L1-basico",
+    "description": "Auditoria rápida 100% local (sem uso de IA).",
+    "scanners": [
+        "gitleaks",
+        "osv-scanner"
+    ],
+    "use_ai": false,
+    "ai_modules": []
+}

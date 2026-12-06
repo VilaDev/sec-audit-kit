@@ -1,0 +1,10 @@
+# Relatórios gerados durante testes locais
+.security-audit/
+*.pdf
+*.sarif
+
+# Arquivos temporários do Python e do sistema
+__pycache__/
+*.pyc
+.venv/
+.env

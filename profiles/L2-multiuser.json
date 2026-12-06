@@ -1,0 +1,15 @@
+{
+    "name": "L2-multiuser",
+    "description": "Auditoria para sistemas multiusuário com foco em API, Auth e isolamento.",
+    "scanners": [
+        "gitleaks",
+        "osv-scanner",
+        "semgrep"
+    ],
+    "use_ai": true,
+    "ai_modules": [
+        "00-core-epistemologia.md",
+        "mod-auth-rbac.md",
+        "mod-api-bola.md"
+    ]
+}
