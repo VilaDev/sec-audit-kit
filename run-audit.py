@@ -1,12 +1,14 @@
 import argparse
 import json
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
 # Versões fixas das imagens (nunca usar :latest)
 GITLEAKS_IMAGE = "zricethezav/gitleaks:v8.21.2"
 OSV_SCANNER_IMAGE = "ghcr.io/google/osv-scanner:v1.9.1"
+SEMGREP_IMAGE = "semgrep/semgrep:1.99.0"
 
 
 def load_profile(profile_name: str) -> dict:
@@ -39,14 +41,12 @@ def run_gitleaks(target_path: Path, audit_dir: Path) -> None:
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
-    # Gitleaks: 0 = limpo | 1 = segredos encontrados | outros = erro
     if result.returncode == 0:
         print("  [OK] Nenhum segredo encontrado.")
     elif result.returncode == 1:
         with open(report_file, "r", encoding="utf-8") as f:
             findings = json.load(f)
         print(f"  [ALERTA] {len(findings)} possível(is) segredo(s) encontrado(s)!")
-        print(f"  Detalhes mascarados salvos em: {report_file}")
     else:
         print("  [ERRO] Falha ao executar o Gitleaks:")
         print(result.stderr.strip())
@@ -54,7 +54,6 @@ def run_gitleaks(target_path: Path, audit_dir: Path) -> None:
 
 def run_osv_scanner(target_path: Path, audit_dir: Path) -> None:
     print("\n[Scanner] Executando OSV-Scanner (vulnerabilidades em dependências)...")
-    report_file = audit_dir / "osv-scanner.json"
 
     cmd = [
         "docker", "run", "--rm",
@@ -70,16 +69,46 @@ def run_osv_scanner(target_path: Path, audit_dir: Path) -> None:
 
     result = subprocess.run(cmd, capture_output=True, text=True)
 
-    # OSV-Scanner: 0 = limpo | 1 = vulnerabilidades encontradas | 128 = sem lockfiles
     if result.returncode == 0:
         print("  [OK] Nenhuma vulnerabilidade conhecida nas dependências.")
     elif result.returncode == 1:
         print("  [ALERTA] Vulnerabilidades encontradas nas dependências!")
-        print(f"  Detalhes salvos em: {report_file}")
     elif result.returncode == 128:
-        print("  [INFO] Nenhum arquivo de dependências (lockfile) encontrado neste projeto.")
+        print("  [INFO] Nenhum arquivo de dependências (lockfile) encontrado.")
     else:
         print("  [ERRO] Falha ao executar o OSV-Scanner:")
+        print(result.stderr.strip())
+
+
+def run_semgrep(target_path: Path, audit_dir: Path) -> None:
+    print("\n[Scanner] Executando Semgrep (análise estática de código / SAST)...")
+    report_file = audit_dir / "semgrep.json"
+
+    cmd = [
+        "docker", "run", "--rm",
+        "-v", f"{target_path}:/src:ro",
+        "-v", f"{audit_dir}:/out",
+        SEMGREP_IMAGE,
+        "semgrep", "scan",
+        "--config=auto",
+        "--json",
+        "--output=/out/semgrep.json",
+        "--metrics=off",
+        "/src",
+    ]
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+
+    if result.returncode == 0 and report_file.exists():
+        with open(report_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        count = len(data.get("results", []))
+        if count == 0:
+            print("  [OK] Nenhum padrão inseguro detectado no código.")
+        else:
+            print(f"  [ALERTA] {count} padrão(ões) suspeito(s) encontrado(s) no código!")
+    else:
+        print("  [ERRO] Falha ao executar o Semgrep:")
         print(result.stderr.strip())
 
 
@@ -107,8 +136,6 @@ def main():
         return
 
     profile = load_profile(args.profile)
-
-    # Cria a pasta de saída dentro do projeto-alvo
     audit_dir = target_path / ".security-audit"
     audit_dir.mkdir(exist_ok=True)
 
@@ -121,12 +148,19 @@ def main():
     print(f"Saída em     : {audit_dir}")
     print("=" * 60)
 
-    # Execução dos scanners definidos no perfil
     if "gitleaks" in profile["scanners"]:
         run_gitleaks(target_path, audit_dir)
 
     if "osv-scanner" in profile["scanners"]:
         run_osv_scanner(target_path, audit_dir)
+
+    if "semgrep" in profile["scanners"]:
+        run_semgrep(target_path, audit_dir)
+
+    # Gera o relatório Markdown automaticamente ao final
+    print("\n[Relatório] Consolidando resultados...")
+    render_script = Path(__file__).parent / "render-report.py"
+    subprocess.run([sys.executable, str(render_script), "--target", str(target_path)])
 
 
 if __name__ == "__main__":

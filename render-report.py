@@ -5,7 +5,6 @@ from pathlib import Path
 
 
 def read_json_safe(file_path: Path):
-    """Lê um arquivo JSON de forma segura, retornando None se não existir ou estiver vazio."""
     if not file_path.exists():
         return None
     content = file_path.read_text(encoding="utf-8").strip()
@@ -15,7 +14,6 @@ def read_json_safe(file_path: Path):
 
 
 def extract_fixed_versions(vuln: dict) -> str:
-    """Procura nos dados do OSV qual versão corrige a vulnerabilidade."""
     fixed = set()
     for affected in vuln.get("affected") or []:
         for rng in affected.get("ranges") or []:
@@ -101,6 +99,38 @@ def build_osv_section(audit_dir: Path) -> tuple[str, str, int]:
     return "ALERTA", "\n".join(lines), total_vulns
 
 
+def build_semgrep_section(audit_dir: Path) -> tuple[str, str, int]:
+    data = read_json_safe(audit_dir / "semgrep.json")
+
+    if data is None:
+        return "Não executado", "_Scanner não executado neste perfil (disponível em L2 e L3)._\n", 0
+
+    results = data.get("results") or []
+    if not results:
+        return "Limpo", "Nenhum padrão inseguro de código detectado.\n", 0
+
+    lines = [
+        "| Severidade | Regra | Arquivo : Linha | Mensagem |",
+        "| :--- | :--- | :--- | :--- |",
+    ]
+    for item in results:
+        extra = item.get("extra", {})
+        severity = extra.get("severity", "INFO")
+        rule = item.get("check_id", "-").split(".")[-1]
+        file_path = item.get("path", "-").replace("/src/", "")
+        line = item.get("start", {}).get("line", "-")
+        msg = (extra.get("message") or "-").replace("\n", " ").replace("|", "/")
+        if len(msg) > 110:
+            msg = msg[:107] + "..."
+        lines.append(f"| **{severity}** | `{rule}` | `{file_path}:{line}` | {msg} |")
+
+    lines.append(
+        "\n> **Ação recomendada:** Revise cada linha apontada no código-fonte. "
+        "Foque primeiro em itens de severidade **ERROR** e **WARNING**.\n"
+    )
+    return "ALERTA", "\n".join(lines), len(results)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Gera relatório legível em Markdown a partir dos JSONs dos scanners."
@@ -117,11 +147,11 @@ def main():
 
     if not audit_dir.exists():
         print(f"[ERRO] Pasta de auditoria não encontrada em: {audit_dir}")
-        print("Execute o run-audit.py primeiro.")
         return
 
     gl_status, gl_md, gl_count = build_gitleaks_section(audit_dir)
     osv_status, osv_md, osv_count = build_osv_section(audit_dir)
+    sg_status, sg_md, sg_count = build_semgrep_section(audit_dir)
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     report_content = f"""# Relatório de Auditoria de Segurança — `{target_path.name}`
@@ -137,6 +167,7 @@ def main():
 | :--- | :--- | :---: |
 | **Gitleaks** (Segredos e Credenciais) | **{gl_status}** | {gl_count} |
 | **OSV-Scanner** (Dependências / CVEs) | **{osv_status}** | {osv_count} |
+| **Semgrep** (Análise de Código / SAST) | **{sg_status}** | {sg_count} |
 
 ---
 
@@ -152,6 +183,12 @@ def main():
 
 ---
 
+## 3. Análise Estática de Código (Semgrep)
+
+{sg_md}
+
+---
+
 ## Notas Metodológicas
 * Este relatório cobre exclusivamente a **varredura determinística automatizada**.
 * Ausência de alertas não comprova ausência de falhas de autorização, lógica de negócio ou configuração de infraestrutura.
@@ -162,9 +199,8 @@ def main():
     report_path.write_text(report_content, encoding="utf-8")
 
     print("=" * 60)
-    print(f"[OK] Relatório gerado com sucesso!")
-    print(f"Arquivo: {report_path}")
-    print(f"Resumo : Gitleaks ({gl_count}) | OSV-Scanner ({osv_count})")
+    print(f"[OK] Relatório consolidado em: {report_path}")
+    print(f"Resumo: Gitleaks ({gl_count}) | OSV ({osv_count}) | Semgrep ({sg_count})")
     print("=" * 60)
 
 
