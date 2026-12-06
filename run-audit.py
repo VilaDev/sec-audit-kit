@@ -90,7 +90,7 @@ def run_semgrep(target_path: Path, audit_dir: Path) -> None:
         "-v", f"{audit_dir}:/out",
         SEMGREP_IMAGE,
         "semgrep", "scan",
-        "--config=auto",
+        "--config=p/default",
         "--json",
         "--output=/out/semgrep.json",
         "--metrics=off",
@@ -112,20 +112,72 @@ def run_semgrep(target_path: Path, audit_dir: Path) -> None:
         print(result.stderr.strip())
 
 
+def generate_ai_prompt_pack(target_path: Path, audit_dir: Path, profile: dict) -> None:
+    kit_root = Path(__file__).parent
+    prompts_dir = kit_root / "prompts"
+    schema_path = kit_root / "schemas" / "findings.schema.json"
+    report_path = audit_dir / "audit-report.md"
+
+    sections = [
+        f"# PACOTE DE AUDITORIA SEMÂNTICA — `{target_path.name}`",
+        f"**Perfil aplicado:** `{profile['name']}`  \n"
+        f"**Gerado em:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n",
+        "> **Instrução de uso:** Forneça este arquivo junto com os arquivos críticos do projeto "
+        "(rotas, controllers, middlewares de auth, models e serviços) em qualquer ferramenta de IA.\n",
+        "---",
+    ]
+
+    for mod_name in profile.get("ai_modules", []):
+        mod_file = prompts_dir / mod_name
+        if mod_file.exists():
+            sections.append(mod_file.read_text(encoding="utf-8").strip())
+            sections.append("---")
+
+    if report_path.exists():
+        sections.append("## CONTEXTO: RESULTADO PRÉVIO DOS SCANNERS LOCAIS")
+        sections.append(
+            "Os scanners determinísticos já rodaram localmente. Não repita estes achados "
+            "a menos que eles se conectem a uma falha arquitetural mais grave (chaining):\n"
+        )
+        sections.append(report_path.read_text(encoding="utf-8").strip())
+        sections.append("---")
+
+    if schema_path.exists():
+        sections.append("## FORMATO DE SAÍDA OBRIGATÓRIO (JSON)")
+        sections.append(
+            "Ao concluir a análise, retorne um bloco JSON válido seguindo estritamente "
+            "o schema abaixo (salve-o depois como `.security-audit/findings.json`):\n"
+        )
+        sections.append(f"```json\n{schema_path.read_text(encoding='utf-8').strip()}\n```")
+
+    pack_path = audit_dir / "ai-prompt-pack.md"
+    pack_path.write_text("\n\n".join(sections), encoding="utf-8")
+    print(f"\n[IA] Pacote de prompt sob demanda gerado em: {pack_path}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Orquestrador local de auditoria de segurança (sec-audit-kit)."
     )
     parser.add_argument(
         "--target",
-        required=True,
-        help="Caminho da pasta do projeto que será auditado.",
+        default=".",
+        help="Pasta do projeto a auditar (padrão: pasta atual).",
     )
     parser.add_argument(
         "--profile",
-        required=True,
         choices=["L1-basico", "L2-multiuser", "L3-critico"],
-        help="Nível de rigor da auditoria.",
+        help="Nível de rigor da auditoria (obrigatório, exceto com --render-only).",
+    )
+    parser.add_argument(
+        "--render-only",
+        action="store_true",
+        help="Apenas regenera os relatórios MD/HTML (útil após salvar findings.json da IA).",
+    )
+    parser.add_argument(
+        "--open",
+        action="store_true",
+        help="Abre o relatório HTML automaticamente no navegador do Windows.",
     )
 
     args = parser.parse_args()
@@ -134,6 +186,18 @@ def main():
     if not target_path.exists() or not target_path.is_dir():
         print(f"[ERRO] A pasta alvo não existe: {target_path}")
         return
+
+    render_script = Path(__file__).parent / "render-report.py"
+    render_cmd = [sys.executable, str(render_script), "--target", str(target_path)]
+    if args.open:
+        render_cmd.append("--open")
+
+    if args.render_only:
+        subprocess.run(render_cmd)
+        return
+
+    if not args.profile:
+        parser.error("Informe --profile (L1-basico, L2-multiuser ou L3-critico), ou use --render-only.")
 
     profile = load_profile(args.profile)
     audit_dir = target_path / ".security-audit"
@@ -157,10 +221,11 @@ def main():
     if "semgrep" in profile["scanners"]:
         run_semgrep(target_path, audit_dir)
 
-    # Gera o relatório Markdown automaticamente ao final
     print("\n[Relatório] Consolidando resultados...")
-    render_script = Path(__file__).parent / "render-report.py"
-    subprocess.run([sys.executable, str(render_script), "--target", str(target_path)])
+    subprocess.run(render_cmd)
+
+    if profile.get("use_ai"):
+        generate_ai_prompt_pack(target_path, audit_dir, profile)
 
 
 if __name__ == "__main__":
