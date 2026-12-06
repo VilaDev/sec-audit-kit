@@ -1,0 +1,84 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "SecAuditKitFindings",
+    "type": "object",
+    "required": [
+        "project",
+        "profile",
+        "findings"
+    ],
+    "properties": {
+        "project": {
+            "type": "string"
+        },
+        "profile": {
+            "type": "string"
+        },
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "title",
+                    "status",
+                    "severity",
+                    "confidence",
+                    "location",
+                    "didactic_explanation",
+                    "causal_chain",
+                    "remediation",
+                    "regression_test"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "enum": [
+                            "CONFIRMADO",
+                            "PROVAVEL",
+                            "HIPOTESE",
+                            "NAO_TESTADO",
+                            "CONTROLE_VALIDADO"
+                        ]
+                    },
+                    "severity": {
+                        "enum": [
+                            "CRITICA",
+                            "ALTA",
+                            "MEDIA",
+                            "BAIXA",
+                            "INFORMATIVA"
+                        ]
+                    },
+                    "confidence": {
+                        "enum": [
+                            "ALTA",
+                            "MEDIA",
+                            "BAIXA"
+                        ]
+                    },
+                    "location": {
+                        "type": "string"
+                    },
+                    "didactic_explanation": {
+                        "type": "string"
+                    },
+                    "causal_chain": {
+                        "type": "string"
+                    },
+                    "remediation": {
+                        "type": "string"
+                    },
+                    "regression_test": {
+                        "type": "string"
+                    }
+                }
+            }
+        }
+    }
+}
